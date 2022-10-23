@@ -55,18 +55,18 @@ This part will show :
 
 ### Instanciate a simple test bench
 
-1. Embed an instance of you Elaboratable module as a submodule of your test bench. _For my project, I wrote a little helper to avoid repeating myself_
+1. Embed an instance of your Elaboratable module as a submodule of your test bench. A clock domain MUST have been instanciated to be able to get the reset signal for the test. 
+_For my project, I wrote a little helper to avoid repeating myself, with `dut` being the elaboratable module to test (Device Under Test), `cd` being the clock domain, and `test` being a function that will setup the assertions, see below_
 
 ```python
 class Test:
     @staticmethod
-    def _buildTestBench(dut: Elaboratable, test) -> Module:
+    def _buildTestBench(dut: Elaboratable, test, cd: ClockDomain) -> Module:
         """
         dut : 'Device Under Test'
         test : a function that will add assertions to the test bench
         """
         m = Module()
-        cd = Test._clockDomain("sync")
         m.domains.sync = cd
         m.submodules.dut = dut
         test(m, cd)
@@ -96,11 +96,15 @@ Given a base name, I will instruct `amaranth.back.rtill` to generate the specifi
 ```python
         ilName = f"tmp.{baseName}.il"
 
-        m = Test._buildTestBench(dut, test)
+        sync = ClockDomain("sync")
+        rst = Signal()
+        sync.rst = rst
+
+        m = Test._buildTestBench(dut, test, sync)
         fragment = Fragment.get(m, platform)
         output = rtlil.convert(
             fragment,
-            ports=dut.ports(),
+            ports=dut.ports() + [sync.rst, sync.clk],
         )
         print(f"Generating {ilName}...")
         with open(ilName, "wt") as f:
@@ -120,18 +124,12 @@ class Test:
             f.write(
                 "\n".join(
                     [
-                        "[tasks]",
-                        "bmc",
-                        "cover",
-                        "",
                         "[options]",
-                        "bmc: mode bmc",
-                        "cover: mode cover",
+                        "mode bmc",
                         f"depth {depth}",
-                        "multiclock off",
                         "",
                         "[engines]",
-                        "smtbmc boolector",
+                        "smtbmc",
                         "",
                         "[script]",
                         f"read_ilang {ilName}",
@@ -144,13 +142,6 @@ class Test:
             )
 ```
 
-```python
-        ilName = f"tmp.{baseName}.il"
-        sbyName = f"tmp.{baseName}.sby"
-
-        Test._generateSbyConfig(sbyName, ilName, depth)
-
-```
 
 ### Invoke sby
 
@@ -161,9 +152,7 @@ In a subprocess, we launch a simple invocation like `sby -f <the-sby-configurati
 ```python
         invoke_args = [require_tool("sby"), "-f", sbyName]
         print(f"Running sby -f {' '.join(invoke_args)}...")
-        with subprocess.Popen(invoke_args) as proc:
-            if proc.returncode is not None and proc.returncode != 0:
-                exit(proc.returncode)
+        subprocess.run(invoke_args).check_returncode()
 ```
 
 ### Testing locally
